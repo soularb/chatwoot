@@ -1,0 +1,230 @@
+// Prisma schema for Chatwoot SaaS Platform
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Tenant {
+  id                  String              @id @default(uuid())
+  companyName         String
+  subdomain           String              @unique
+  chatwootAccountId   Int                 @unique
+  status              TenantStatus        @default(ACTIVE)
+  planId              String
+  customDomain        String?
+  settings            Json?               // Configuraciones personalizadas
+  billingEmail        String?
+  timezone            String              @default("UTC")
+  createdAt           DateTime            @default(now())
+  updatedAt           DateTime            @updatedAt
+
+  // Relations
+  plan                Plan                @relation(fields: [planId], references: [id])
+  users               User[]
+  subscriptions       Subscription[]
+  invoices            Invoice[]
+  apiKeys             ApiKey[]
+  activityLogs        ActivityLog[]
+
+  @@index([subdomain])
+  @@index([chatwootAccountId])
+  @@map("tenants")
+}
+
+model User {
+  id                  String              @id @default(uuid())
+  email               String              @unique
+  name                String
+  password            String              // Hashed with bcrypt
+  role                UserRole            @default(USER)
+  chatwootUserId      Int?                // ID del usuario en Chatwoot
+  tenantId            String?             // Null para super admins
+  status              UserStatus          @default(ACTIVE)
+  lastLogin           DateTime?
+  emailVerified       Boolean             @default(false)
+  emailVerifiedAt     DateTime?
+  avatar              String?
+  phone               String?
+  createdAt           DateTime            @default(now())
+  updatedAt           DateTime            @updatedAt
+
+  // Relations
+  tenant              Tenant?             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  activityLogs        ActivityLog[]
+
+  @@index([email])
+  @@index([tenantId])
+  @@map("users")
+}
+
+model Plan {
+  id                  String              @id @default(uuid())
+  name                String              @unique
+  description         String?
+  price               Decimal             @db.Decimal(10, 2)
+  currency            String              @default("USD")
+  billingCycle        BillingCycle        @default(MONTHLY)
+  features            Json                // Lista de características
+  maxAgents           Int                 @default(5)
+  maxInboxes          Int                 @default(3)
+  conversationsLimit  Int                 @default(1000) // Por mes
+  storageLimit        Int                 @default(5)    // GB
+  customBranding      Boolean             @default(false)
+  apiAccess           Boolean             @default(true)
+  priority            Int                 @default(0)    // Para ordenar planes
+  isActive            Boolean             @default(true)
+  trialDays           Int                 @default(14)
+  createdAt           DateTime            @default(now())
+  updatedAt           DateTime            @updatedAt
+
+  // Relations
+  tenants             Tenant[]
+  subscriptions       Subscription[]
+
+  @@map("plans")
+}
+
+model Subscription {
+  id                  String                  @id @default(uuid())
+  tenantId            String
+  planId              String
+  status              SubscriptionStatus      @default(TRIAL)
+  startDate           DateTime
+  endDate             DateTime?
+  trialEndDate        DateTime?
+  autoRenew           Boolean                 @default(true)
+  cancelledAt         DateTime?
+  cancelReason        String?
+  metadata            Json?                   // Información adicional
+  createdAt           DateTime                @default(now())
+  updatedAt           DateTime                @updatedAt
+
+  // Relations
+  tenant              Tenant                  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  plan                Plan                    @relation(fields: [planId], references: [id])
+
+  @@index([tenantId])
+  @@index([status])
+  @@map("subscriptions")
+}
+
+model Invoice {
+  id                  String              @id @default(uuid())
+  tenantId            String
+  invoiceNumber       String              @unique
+  amount              Decimal             @db.Decimal(10, 2)
+  tax                 Decimal?            @db.Decimal(10, 2)
+  total               Decimal             @db.Decimal(10, 2)
+  currency            String              @default("USD")
+  status              InvoiceStatus       @default(PENDING)
+  description         String?
+  items               Json                // Detalle de items
+  dueDate             DateTime
+  paidAt              DateTime?
+  paymentMethod       String?
+  paymentReference    String?
+  notes               String?
+  createdAt           DateTime            @default(now())
+  updatedAt           DateTime            @updatedAt
+
+  // Relations
+  tenant              Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@index([status])
+  @@index([invoiceNumber])
+  @@map("invoices")
+}
+
+model ApiKey {
+  id                  String              @id @default(uuid())
+  tenantId            String
+  name                String
+  key                 String              @unique // Hashed
+  permissions         Json?               // Scopes de permisos
+  lastUsedAt          DateTime?
+  expiresAt           DateTime?
+  isActive            Boolean             @default(true)
+  createdAt           DateTime            @default(now())
+  updatedAt           DateTime            @updatedAt
+
+  // Relations
+  tenant              Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@index([key])
+  @@map("api_keys")
+}
+
+model ActivityLog {
+  id                  String              @id @default(uuid())
+  tenantId            String?
+  userId              String?
+  action              String              // Ej: "tenant.created", "user.login"
+  entity              String?             // Tipo de entidad afectada
+  entityId            String?             // ID de la entidad
+  metadata            Json?               // Datos adicionales
+  ipAddress           String?
+  userAgent           String?
+  createdAt           DateTime            @default(now())
+
+  // Relations
+  tenant              Tenant?             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user                User?               @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId])
+  @@index([userId])
+  @@index([action])
+  @@index([createdAt])
+  @@map("activity_logs")
+}
+
+// Enums
+enum TenantStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+  TRIAL
+}
+
+enum UserRole {
+  SUPER_ADMIN       // Admin del sistema completo
+  ADMIN             // Admin de un tenant
+  AGENT             // Agente de soporte
+  USER              // Usuario regular
+}
+
+enum UserStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+  PENDING_VERIFICATION
+}
+
+enum BillingCycle {
+  MONTHLY
+  YEARLY
+  QUARTERLY
+}
+
+enum SubscriptionStatus {
+  TRIAL
+  ACTIVE
+  PAST_DUE
+  CANCELLED
+  EXPIRED
+}
+
+enum InvoiceStatus {
+  DRAFT
+  PENDING
+  PAID
+  OVERDUE
+  CANCELLED
+  REFUNDED
+}
